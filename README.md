@@ -2,23 +2,24 @@
 
 ## Visão Geral
 
-Este projeto é uma **demo de integração com a [Z-API](https://z-api.io/)**, uma API para WhatsApp, construída com **Spring Boot** seguindo o padrão de **Clean Architecture**.
+Este projeto é uma **demo de integração com a [Z-API](https://z-api.io/)**, uma API para WhatsApp, construída com **Spring Boot** seguindo rigorosamente o padrão de **Clean Architecture**.
 
 A aplicação expõe endpoints simples para:
 
 - Obter o **QR Code** de conexão da instância;
 - **Desconectar** a instância;
 - Obter **dados do dispositivo** conectado;
-- Enviar mensagens de **texto**, **imagem** e **vídeo** via WhatsApp.
+- Enviar mensagens de **texto**, **imagem** e **vídeo** via WhatsApp;
+- **Sincronizar e armazenar** chats automaticamente da Z-API.
 
-O projeto usa **SQLite** como banco de dados local, com uma tabela `chats` para armazenar informações básicas de contatos/conversas.
+O projeto usa **SQLite** como banco de dados local, com uma tabela `chats` para armazenar informações de contatos/conversas.
 
 ---
 
 ## Tecnologias Utilizadas
 
 - **Java 17+**
-- **Spring Boot 3.4.x**
+- **Spring Boot 3.2.x**
 - **Spring Data JPA**
 - **WebClient** (chamadas HTTP reativas)
 - **Z-API** (integração com WhatsApp)
@@ -31,29 +32,61 @@ O projeto usa **SQLite** como banco de dados local, com uma tabela `chats` para 
 
 ## Arquitetura (Clean Architecture)
 
-A estrutura segue uma separação clara de responsabilidades:
+A estrutura segue uma separação clara de responsabilidades seguindo os princípios de **Clean Architecture**:
 
-### Domain
+### 🎯 Domain Layer (Camada de Domínio)
+
+**Princípio:** Esta camada não tem dependências de frameworks externos. Contém apenas lógica de negócio pura.
 
 - `entities/` – Entidades de domínio (ex.: `Chat`)
-- `repositories/` – Interfaces de repositórios
-- `usecases/` – Casos de uso (interactors)
+- `repositories/` – **Interfaces puras** de repositórios (sem dependência de JPA/Spring)
+- `usecases/` – Casos de uso (interactors) com lógica de negócio
   - `messages/` – Envio de texto, imagem e vídeo
-  - `chats/` – Consulta de chats
+  - `chats/` – Consulta e sincronização de chats
   - `instance/` – Operações da instância (QR Code, desconectar, dados do dispositivo)
 
-### Data
+### 🔧 Data Layer (Camada de Dados)
+
+**Princípio:** Implementa as interfaces do domínio usando frameworks específicos (Spring, JPA, etc).
 
 - `config/` – Configuração da Z-API
-- `services/` – Serviço HTTP para comunicação com Z-API
-- Os repositórios são implementados via **Spring Data JPA**
+- `services/` – Serviço HTTP para comunicação com Z-API (`ZApiHttpService`)
+- `repositories/` – **Implementação dos repositórios**
+  - `ChatRepositoryJpa` – Interface Spring Data JPA
+  - `ChatRepositoryImpl` – Adaptador que implementa a interface do domínio
 
-### Presentation
+**Padrão Adapter:** O `ChatRepositoryImpl` adapta o `ChatRepositoryJpa` (Spring Data) para a interface `ChatRepository` (Domain), mantendo o domínio independente de frameworks.
+
+### 🎨 Presentation Layer (Camada de Apresentação)
 
 - `controllers/` – Controllers REST (Spring MVC)
   - `MessagesController`
   - `ChatsController`
   - `InstanceController`
+
+### Diagrama de Dependências
+
+```
+┌─────────────────────────────────────────────────┐
+│           Presentation Layer                     │
+│  (Controllers - REST API)                        │
+└────────────────┬────────────────────────────────┘
+                 │
+                 ↓
+┌─────────────────────────────────────────────────┐
+│           Domain Layer                           │
+│  (Entities, Use Cases, Repository Interfaces)    │
+│  ⚠️ SEM DEPENDÊNCIAS DE FRAMEWORKS               │
+└────────────────┬────────────────────────────────┘
+                 ↑
+                 │ implementa
+                 │
+┌─────────────────────────────────────────────────┐
+│           Data Layer                             │
+│  (Repository Impl, JPA, HTTP Services, Config)   │
+│  ✅ USA Spring, JPA, WebClient                   │
+└─────────────────────────────────────────────────┘
+```
 
 ---
 
@@ -97,7 +130,15 @@ Base path: `/messages`
 Base path: `/chats`
 
 - `GET /chats/get-chats`  
-  Retorna a lista de chats armazenados na tabela `chats` (demo).
+  **Sincroniza chats da Z-API e retorna todos os chats armazenados.**
+  
+  **Comportamento:**
+  1. Busca chats da API Z-API
+  2. Para cada chat retornado, verifica se já existe no banco (por `lid` ou `phone`)
+  3. Se não existir, cria e salva um novo registro
+  4. Retorna todos os chats do banco de dados
+  
+  **Nota:** Em caso de erro na API, retorna apenas os chats do banco local.
 
 ### Instance (instância Z-API / dispositivo)
 
@@ -142,8 +183,8 @@ O banco é inicializado automaticamente na primeira execução, criando o arquiv
 ## Instalação
 
 ```bash
-# Clonar o repositório (se aplicável)
-git clone <repository-url>
+# Clonar o repositório
+git clone https://github.com/joaoVictor-irrah/z-api-demo-java.git
 cd z-api-demo-java
 
 # Compilar o projeto
@@ -154,7 +195,7 @@ mvn clean install
 
 ## Configuração
 
-1. Copie o arquivo `.env.example` e renomeie para `.env` (ou configure as variáveis de ambiente):
+1. Copie o arquivo `.env.example` e renomeie para `.env`:
 
 ```bash
 cp .env.example .env
@@ -212,13 +253,13 @@ O servidor será iniciado na porta **3000** por padrão: `http://localhost:3000`
 2. **Verificar dispositivo conectado**
    - Chamar `GET http://localhost:3000/instance/me`.
 
-3. **Enviar mensagens**
+3. **Sincronizar chats**
+   - `GET http://localhost:3000/chats/get-chats` busca chats da Z-API e armazena no banco automaticamente.
+
+4. **Enviar mensagens**
    - `POST http://localhost:3000/messages/send-text` para texto
    - `POST http://localhost:3000/messages/send-image` para imagem
    - `POST http://localhost:3000/messages/send-video` para vídeo
-
-4. **Consultar chats (demo)**
-   - `GET http://localhost:3000/chats/get-chats` para listar os registros da tabela `chats`.
 
 5. **Desconectar instância**
    - `GET http://localhost:3000/instance/disconnect`.
@@ -229,42 +270,76 @@ O servidor será iniciado na porta **3000** por padrão: `http://localhost:3000`
 
 ```
 src/main/java/com/example/zapidemo/
-├── domain/
+├── domain/                              # CAMADA DE DOMÍNIO (sem dependências externas)
 │   ├── entities/
-│   │   └── Chat.java
+│   │   └── Chat.java                   # Entidade de domínio
 │   ├── repositories/
-│   │   └── ChatRepository.java
+│   │   └── ChatRepository.java         # Interface pura (sem JPA)
 │   └── usecases/
 │       ├── messages/
 │       │   ├── SendTextUseCase.java
 │       │   ├── SendImageUseCase.java
 │       │   └── SendVideoUseCase.java
 │       ├── chats/
-│       │   └── GetChatsUseCase.java
+│       │   └── GetChatsUseCase.java    # Sincroniza chats da API
 │       └── instance/
 │           ├── GetMeUseCase.java
 │           ├── DisconnectUseCase.java
 │           └── GetQrCodeUseCase.java
-├── data/
+│
+├── data/                                # CAMADA DE DADOS (implementações com frameworks)
 │   ├── config/
-│   │   └── ZApiConfig.java
+│   │   └── ZApiConfig.java             # Configuração Z-API
+│   ├── repositories/
+│   │   ├── ChatRepositoryJpa.java      # Interface Spring Data JPA
+│   │   └── ChatRepositoryImpl.java     # Adaptador Domain → JPA
 │   └── services/
-│       └── ZApiHttpService.java
-├── presentation/
+│       └── ZApiHttpService.java        # WebClient para Z-API (get, getList, post)
+│
+├── presentation/                        # CAMADA DE APRESENTAÇÃO
 │   └── controllers/
 │       ├── MessagesController.java
 │       ├── ChatsController.java
 │       └── InstanceController.java
-└── ZApiDemoApplication.java
+│
+└── ZApiDemoApplication.java             # Classe principal Spring Boot
 ```
+
+---
+
+## Componentes Importantes
+
+### ZApiHttpService
+
+Serviço para comunicação com a Z-API via WebClient.
+
+**Métodos disponíveis:**
+- `get(endpoint)` – Para respostas JSON em formato de objeto `{...}`
+- `getList(endpoint)` – Para respostas JSON em formato de array `[...]`
+- `post(endpoint, data)` – Para envio de dados via POST
+
+### GetChatsUseCase
+
+Caso de uso que implementa a sincronização automática de chats:
+
+1. Busca chats da Z-API usando `zApiHttpService.getList("/chats")`
+2. Para cada chat retornado:
+   - Verifica se já existe no banco (por `lid` ou `phone`)
+   - Se não existir, cria novo registro com UUID e salva
+3. Retorna todos os chats armazenados no banco
 
 ---
 
 ## Observações
 
-- Esta é uma **demo**: os casos de uso e integrações com Z-API podem ser simples e focados apenas em ilustrar o fluxo.
-- A arquitetura foi pensada para facilitar a evolução, testes e integração com mais ferramentas.
-- Este projeto é uma **port** do projeto original em NestJS/TypeScript para Java/Spring Boot.
+- Este projeto segue **Clean Architecture** de forma rigorosa:
+  - Domain Layer é independente de frameworks
+  - Data Layer implementa interfaces do domínio usando Spring/JPA
+  - Presentation Layer expõe REST API
+  
+- A sincronização de chats é **automática** ao chamar `/chats/get-chats`
+
+- Este projeto é uma **port** do projeto original em NestJS/TypeScript para Java/Spring Boot, mantendo a mesma arquitetura e funcionalidades.
 
 ---
 
@@ -272,16 +347,17 @@ src/main/java/com/example/zapidemo/
 
 ## Overview
 
-This project is a **demo integration with [Z-API](https://z-api.io/)**, a WhatsApp API, built with **Spring Boot** following the **Clean Architecture** pattern.
+This project is a **demo integration with [Z-API](https://z-api.io/)**, a WhatsApp API, built with **Spring Boot** strictly following the **Clean Architecture** pattern.
 
 The application exposes simple endpoints to:
 
 - Get the instance connection **QR Code**;
 - **Disconnect** the instance;
 - Get **device information** of the connected WhatsApp;
-- Send basic **text**, **image** and **video** messages via WhatsApp.
+- Send basic **text**, **image** and **video** messages via WhatsApp;
+- **Synchronize and store** chats automatically from Z-API.
 
-The project uses **SQLite** as a local database with a `chats` table to store basic contact/chat information.
+The project uses **SQLite** as a local database with a `chats` table to store contact/chat information.
 
 ---
 
@@ -301,29 +377,61 @@ The project uses **SQLite** as a local database with a `chats` table to store ba
 
 ## Architecture (Clean Architecture)
 
-The project structure follows clear separation of concerns:
+The project structure follows clear separation of concerns following **Clean Architecture** principles:
 
-### Domain
+### 🎯 Domain Layer
+
+**Principle:** This layer has no external framework dependencies. Contains only pure business logic.
 
 - `entities/` – Domain entities (e.g., `Chat`)
-- `repositories/` – Repository interfaces
-- `usecases/` – Use cases (interactors)
+- `repositories/` – **Pure interfaces** (no JPA/Spring dependencies)
+- `usecases/` – Use cases (interactors) with business logic
   - `messages/` – Send text, image, video
-  - `chats/` – Fetch chats
+  - `chats/` – Fetch and synchronize chats
   - `instance/` – Instance operations (QR Code, disconnect, device data)
 
-### Data
+### 🔧 Data Layer
+
+**Principle:** Implements domain interfaces using specific frameworks (Spring, JPA, etc).
 
 - `config/` – Z-API configuration
-- `services/` – HTTP service for Z-API communication
-- Repositories are implemented via **Spring Data JPA**
+- `services/` – HTTP service for Z-API communication (`ZApiHttpService`)
+- `repositories/` – **Repository implementations**
+  - `ChatRepositoryJpa` – Spring Data JPA interface
+  - `ChatRepositoryImpl` – Adapter implementing domain interface
 
-### Presentation
+**Adapter Pattern:** `ChatRepositoryImpl` adapts `ChatRepositoryJpa` (Spring Data) to `ChatRepository` interface (Domain), keeping the domain framework-independent.
+
+### 🎨 Presentation Layer
 
 - `controllers/` – REST controllers (Spring MVC)
   - `MessagesController`
   - `ChatsController`
   - `InstanceController`
+
+### Dependency Diagram
+
+```
+┌─────────────────────────────────────────────────┐
+│           Presentation Layer                     │
+│  (Controllers - REST API)                        │
+└────────────────┬────────────────────────────────┘
+                 │
+                 ↓
+┌─────────────────────────────────────────────────┐
+│           Domain Layer                           │
+│  (Entities, Use Cases, Repository Interfaces)    │
+│  ⚠️ NO FRAMEWORK DEPENDENCIES                    │
+└────────────────┬────────────────────────────────┘
+                 ↑
+                 │ implements
+                 │
+┌─────────────────────────────────────────────────┐
+│           Data Layer                             │
+│  (Repository Impl, JPA, HTTP Services, Config)   │
+│  ✅ USES Spring, JPA, WebClient                  │
+└─────────────────────────────────────────────────┘
+```
 
 ---
 
@@ -367,7 +475,15 @@ Base path: `/messages`
 Base path: `/chats`
 
 - `GET /chats/get-chats`  
-  Returns the list of chats stored in the `chats` table (demo).
+  **Synchronizes chats from Z-API and returns all stored chats.**
+  
+  **Behavior:**
+  1. Fetches chats from Z-API
+  2. For each returned chat, checks if it already exists in database (by `lid` or `phone`)
+  3. If it doesn't exist, creates and saves a new record
+  4. Returns all chats from the database
+  
+  **Note:** In case of API error, returns only chats from local database.
 
 ### Instance (Z-API / device)
 
@@ -397,7 +513,7 @@ The project uses **SQLite** with a main table:
 | `phone` | STRING | Phone number (international format recommended) |
 | `lid`   | STRING | Logical identifier used by the integration      |
 
-The database is initialized automatically at startup, creating the `database.sqlite` file at the project root via JPA/Hibernate and ensuring the `chats` table exists.
+The database is initialized automatically at startup, creating the `database.sqlite` file at the project root via JPA/Hibernate.
 
 ---
 
@@ -412,8 +528,8 @@ The database is initialized automatically at startup, creating the `database.sql
 ## Installation
 
 ```bash
-# Clone the repository (if applicable)
-git clone <repository-url>
+# Clone the repository
+git clone https://github.com/joaoVictor-irrah/z-api-demo-java.git
 cd z-api-demo-java
 
 # Build the project
@@ -424,7 +540,7 @@ mvn clean install
 
 ## Configuration
 
-1. Copy `.env.example` and rename to `.env` (or configure environment variables):
+1. Copy `.env.example` and rename to `.env`:
 
 ```bash
 cp .env.example .env
@@ -482,13 +598,13 @@ The server will start on port **3000** by default: `http://localhost:3000`
 2. **Check connected device**
    - Call `GET http://localhost:3000/instance/me`.
 
-3. **Send messages**
+3. **Synchronize chats**
+   - `GET http://localhost:3000/chats/get-chats` fetches chats from Z-API and stores them automatically.
+
+4. **Send messages**
    - `POST http://localhost:3000/messages/send-text` for text
    - `POST http://localhost:3000/messages/send-image` for image
    - `POST http://localhost:3000/messages/send-video` for video
-
-4. **Query chats (demo)**
-   - `GET http://localhost:3000/chats/get-chats` to list records from the `chats` table.
 
 5. **Disconnect instance**
    - Call `GET http://localhost:3000/instance/disconnect`.
@@ -499,42 +615,76 @@ The server will start on port **3000** by default: `http://localhost:3000`
 
 ```
 src/main/java/com/example/zapidemo/
-├── domain/
+├── domain/                              # DOMAIN LAYER (no external dependencies)
 │   ├── entities/
-│   │   └── Chat.java
+│   │   └── Chat.java                   # Domain entity
 │   ├── repositories/
-│   │   └── ChatRepository.java
+│   │   └── ChatRepository.java         # Pure interface (no JPA)
 │   └── usecases/
 │       ├── messages/
 │       │   ├── SendTextUseCase.java
 │       │   ├── SendImageUseCase.java
 │       │   └── SendVideoUseCase.java
 │       ├── chats/
-│       │   └── GetChatsUseCase.java
+│       │   └── GetChatsUseCase.java    # Synchronizes chats from API
 │       └── instance/
 │           ├── GetMeUseCase.java
 │           ├── DisconnectUseCase.java
 │           └── GetQrCodeUseCase.java
-├── data/
+│
+├── data/                                # DATA LAYER (framework implementations)
 │   ├── config/
-│   │   └── ZApiConfig.java
+│   │   └── ZApiConfig.java             # Z-API configuration
+│   ├── repositories/
+│   │   ├── ChatRepositoryJpa.java      # Spring Data JPA interface
+│   │   └── ChatRepositoryImpl.java     # Domain → JPA adapter
 │   └── services/
-│       └── ZApiHttpService.java
-├── presentation/
+│       └── ZApiHttpService.java        # WebClient for Z-API (get, getList, post)
+│
+├── presentation/                        # PRESENTATION LAYER
 │   └── controllers/
 │       ├── MessagesController.java
 │       ├── ChatsController.java
 │       └── InstanceController.java
-└── ZApiDemoApplication.java
+│
+└── ZApiDemoApplication.java             # Spring Boot main class
 ```
+
+---
+
+## Important Components
+
+### ZApiHttpService
+
+Service for Z-API communication via WebClient.
+
+**Available methods:**
+- `get(endpoint)` – For JSON responses in object format `{...}`
+- `getList(endpoint)` – For JSON responses in array format `[...]`
+- `post(endpoint, data)` – For sending data via POST
+
+### GetChatsUseCase
+
+Use case that implements automatic chat synchronization:
+
+1. Fetches chats from Z-API using `zApiHttpService.getList("/chats")`
+2. For each returned chat:
+   - Checks if it already exists in database (by `lid` or `phone`)
+   - If it doesn't exist, creates new record with UUID and saves
+3. Returns all chats stored in database
 
 ---
 
 ## Notes
 
-- This is a **demo**: use cases and Z-API integrations are intentionally kept simple to illustrate the flow.
-- The architecture is designed to be easily extendable, testable and to allow integration with other tools.
-- This project is a **port** of the original NestJS/TypeScript project to Java/Spring Boot.
+- This project follows **Clean Architecture** rigorously:
+  - Domain Layer is framework-independent
+  - Data Layer implements domain interfaces using Spring/JPA
+  - Presentation Layer exposes REST API
+  
+- Chat synchronization is **automatic** when calling `/chats/get-chats`
+
+- This project is a **port** of the original NestJS/TypeScript project to Java/Spring Boot, maintaining the same architecture and functionality.
 
 ---
 
